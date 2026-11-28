@@ -25,22 +25,21 @@ function addToPath(path, kind, oldPosInc) {
   return { oldPos: path.oldPos + oldPosInc, lastComponent: { count: 1, kind, previousComponent: last } };
 }
 
-function extractCommon(path, newTokens, oldTokens, diagonal) {
-  const newLen = newTokens.length, oldLen = oldTokens.length;
+function extractCommon(path, newTokens, oldTokens, diagonal, oldBase, newBase, oldLen, newLen) {
   let oldPos = path.oldPos, newPos = oldPos - diagonal, common = 0;
-  while (newPos + 1 < newLen && oldPos + 1 < oldLen && oldTokens[oldPos + 1] === newTokens[newPos + 1]) { newPos++; oldPos++; common++; }
+  while (newPos + 1 < newLen && oldPos + 1 < oldLen && oldTokens[oldBase + oldPos + 1] === newTokens[newBase + newPos + 1]) { newPos++; oldPos++; common++; }
   if (common > 0) path.lastComponent = { count: common, kind: KEEP, previousComponent: path.lastComponent };
   path.oldPos = oldPos;
   return newPos;
 }
 
-function editRuns(oldTokens, newTokens) {
-  const oldLen = oldTokens.length, newLen = newTokens.length;
+function editRuns(oldTokens, newTokens, oldStart, oldEnd, newStart, newEnd) {
+  const oldLen = oldEnd - oldStart, newLen = newEnd - newStart;
   const runsOf = (lastComponent) => { const runs = []; for (let c = lastComponent; c !== undefined; c = c.previousComponent) runs.push({ kind: c.kind, count: c.count }); return runs.reverse(); };
   const maxEdit = oldLen + newLen, offset = maxEdit + 1;
   const bestPath = new Array(2 * maxEdit + 3);
   bestPath[offset] = { oldPos: -1, lastComponent: undefined };
-  let newPos = extractCommon(bestPath[offset], newTokens, oldTokens, 0);
+  let newPos = extractCommon(bestPath[offset], newTokens, oldTokens, 0, oldStart, newStart, oldLen, newLen);
   if (bestPath[offset].oldPos + 1 >= oldLen && newPos + 1 >= newLen) return runsOf(bestPath[offset].lastComponent);
   for (let d = 1; d <= maxEdit; d++) {
     for (let k = -d; k <= d; k += 2) {
@@ -52,7 +51,7 @@ function editRuns(oldTokens, newTokens) {
       const byDeletion = canRemove ? removePath.oldPos + 1 : -2;
       const byInsertion = canAdd ? addPath.oldPos : -2;
       const path = byDeletion >= byInsertion ? addToPath(removePath, DELETE, 1) : addToPath(addPath, INSERT, 0);
-      newPos = extractCommon(path, newTokens, oldTokens, k);
+      newPos = extractCommon(path, newTokens, oldTokens, k, oldStart, newStart, oldLen, newLen);
       if (path.oldPos + 1 >= oldLen && newPos + 1 >= newLen) return runsOf(path.lastComponent);
       bestPath[offset + k] = path;
     }
@@ -69,16 +68,15 @@ export function diffPatch(input) {
   // intern lines -> ints (string equality becomes integer compare). ids per call.
   const ids = new Map(); let nextId = 0;
   const intern = (s) => { let v = ids.get(s); if (v === undefined) { v = nextId++; ids.set(s, v); } return v; };
-  const aId = new Array(n), bId = new Array(m);
+  const aId = new Int32Array(n), bId = new Int32Array(m);
   for (let i = 0; i < n; i++) aId[i] = intern(a[i]);
   for (let i = 0; i < m; i++) bId[i] = intern(b[i]);
   // common prefix then common suffix of what is left
   let prefix = 0; while (prefix < n && prefix < m && aId[prefix] === bId[prefix]) prefix++;
   let suffix = 0; while (suffix < n - prefix && suffix < m - prefix && aId[n - 1 - suffix] === bId[m - 1 - suffix]) suffix++;
-  const aMid = aId.slice(prefix, n - suffix), bMid = bId.slice(prefix, m - suffix);
   const runs = [];
   if (prefix > 0) runs.push({ kind: KEEP, count: prefix });
-  const mid = editRuns(aMid, bMid);
+  const mid = editRuns(aId, bId, prefix, n - suffix, prefix, m - suffix);
   for (let i = 0; i < mid.length; i++) runs.push(mid[i]);
   if (suffix > 0) runs.push({ kind: KEEP, count: suffix });
 
